@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/adamwoolhether/httper/web"
 	"github.com/adamwoolhether/httper/web/errs"
@@ -449,6 +452,60 @@ func TestApp_PatternWithGlobalMiddleware(t *testing.T) {
 		if r.Pattern != "GET /x" {
 			t.Fatalf("Host %s: caller request Pattern = %q, want %q", host, r.Pattern, "GET /x")
 		}
+	}
+}
+
+func TestApp_Routes(t *testing.T) {
+	var served []string
+	record := func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+		served = append(served, r.Pattern)
+		return nil
+	}
+	app := mux.New(mux.WithStaticFS(fstest.MapFS{}, "/static/"))
+	app.Get("/health", record)
+	api := app.Mount("api")
+	api.Post("users", record)
+	api.Group().Delete("/users/{id}", record)
+	app.VirtualHost("admin.example.com").Put("/settings", record)
+	app.HandleNoMiddleware(http.MethodGet, "", "/healthz", record)
+
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/health", nil),
+		httptest.NewRequest(http.MethodPost, "/api/users", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/users/7", nil),
+		httptest.NewRequest(http.MethodPut, "http://admin.example.com/settings", nil),
+		httptest.NewRequest(http.MethodGet, "/healthz", nil),
+	} {
+		app.ServeHTTP(httptest.NewRecorder(), r)
+	}
+
+	want := []string{"GET /static/", "GET /health", "POST /api/users", "DELETE /api/users/{id}", "PUT admin.example.com/settings", "GET /healthz"}
+	got := api.Routes()
+	if !slices.Equal(got, want) {
+		t.Fatalf("Routes() = %q, want %q", got, want)
+	}
+	if !slices.Equal(served, want[1:]) {
+		t.Fatalf("served Pattern = %q, want %q", served, want[1:])
+	}
+	got[0] = "changed"
+	if first := app.Routes()[0]; first != want[0] {
+		t.Fatalf("Routes()[0] after a caller edit = %q, want %q", first, want[0])
+	}
+}
+
+func TestApp_Routes_ConcurrentRegistration(t *testing.T) {
+	app := mux.New()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			app.Group().Get(fmt.Sprintf("/r%d", i), body("ok"))
+			app.Routes()
+		})
+	}
+	wg.Wait()
+
+	if got := len(app.Routes()); got != 8 {
+		t.Fatalf("len(Routes()) = %d, want 8", got)
 	}
 }
 

@@ -366,6 +366,8 @@ app.HandleRaw(method, group, path, httpHandler, mw...)// adapt a std http.Handle
 app.HandleNoMiddleware(method, group, path, handler)  // skip all route middleware
 ```
 
+`app.Routes()` lists the pattern of every route registered on the app and on its groups, mounts, and virtual hosts, in registration order. Each pattern has the form that `http.Request.Pattern` carries, such as `GET /api/v1/users`.
+
 #### Groups & Mounts
 
 `Group()` shares the same ServeMux, prefix, and virtual host but gets an independent middleware stack.
