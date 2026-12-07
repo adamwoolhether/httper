@@ -439,10 +439,12 @@ middleware.Logger(log)                 // *slog.Logger
 middleware.Errors(log, onUnknown...)   // *slog.Logger; catches *errs.Error and FieldErrors, answers 413 for *http.MaxBytesError; optional hooks run for unknown errors
 middleware.Panics(onPanic...)          // recovers from panics; optional hooks run for each panic
 middleware.BodyLimit(n)                // limits the request body to n bytes; Errors answers a returned read past n with 413
-middleware.Deadline(d)                 // sets the write deadline, and the read deadline of a request with a body, to now plus d; panics if d is not positive
+middleware.ReadDeadline(d)             // sets the read deadline of a request with a body to now plus d; panics if d is not positive
+middleware.WriteDeadline(d)            // sets the write deadline to now plus d; panics if d is not positive
+middleware.ReadWriteDeadline(d)        // sets the write deadline, and the read deadline of a request with a body, to now plus d; panics if d is not positive
 ```
 
-Put `Deadline` before any custom middleware that reads the request body: once the body is consumed, a read deadline cancels the connection's context.
+Put `ReadDeadline` and `ReadWriteDeadline` before any custom middleware that reads the request body: under HTTP/1, once the body is consumed, a read deadline cancels the connection's context. `WriteDeadline` is safe after a body read, so use it on a route whose body an earlier middleware reads.
 
 `Errors` and `Panics` accept optional hooks of type `func(ctx context.Context, err error)`. A hook is a closure, so it can capture any client it needs, such as an error tracker:
 
