@@ -137,16 +137,17 @@ func ExampleBodyLimit() {
 	// {"code":413,"message":"request body exceeds 4 bytes"}
 }
 
-func ExampleDeadline() {
+func ExampleWriteDeadline() {
 	app := mux.New()
 
-	// The export route gets five minutes, whatever the server's WriteTimeout.
+	// Over HTTP/1, the export route gets five minutes to write, whatever the
+	// server's WriteTimeout.
 	app.Get("/export", func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 		fmt.Fprint(w, "id,name\n")
 		return nil
-	}, middleware.Deadline(5*time.Minute))
+	}, middleware.WriteDeadline(5*time.Minute))
 
-	// Deadline needs a ResponseWriter from a real server, not a ResponseRecorder.
+	// httptest.ResponseRecorder does not implement SetWriteDeadline.
 	srv := httptest.NewServer(app)
 	defer srv.Close()
 
@@ -163,6 +164,38 @@ func ExampleDeadline() {
 	// Output:
 	// 200
 	// id,name
+}
+
+func ExampleReadWriteDeadline() {
+	app := mux.New()
+
+	// The import route gets one minute to read the upload and write the answer,
+	// if ReadWriteDeadline runs before the server's timeouts pass.
+	app.Post("/import", func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return fmt.Errorf("read body: %w", err)
+		}
+		fmt.Fprintf(w, "imported %d bytes\n", len(body))
+		return nil
+	}, middleware.ReadWriteDeadline(time.Minute))
+
+	srv := httptest.NewServer(app)
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/import", "text/csv", strings.NewReader("id,name\n1,ada\n"))
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(resp.StatusCode)
+	fmt.Print(string(body))
+	// Output:
+	// 200
+	// imported 14 bytes
 }
 
 func ExamplePanics() {

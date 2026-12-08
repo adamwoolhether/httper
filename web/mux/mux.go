@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,12 +23,18 @@ import (
 // App is the core web application, managing routing and middleware.
 type App struct {
 	mux      *http.ServeMux
+	routes   *routes
 	globalMW []Middleware
 	mw       []Middleware
 	group    string
 	host     string
 	logger   *slog.Logger
 	tracer   trace.Tracer
+}
+
+type routes struct {
+	mu       sync.Mutex
+	patterns []string
 }
 
 // Handler is a http.Handler that returns an error.
@@ -54,6 +61,7 @@ func New(optFns ...Option) *App {
 
 	app := &App{
 		mux:      mux,
+		routes:   &routes{},
 		globalMW: opts.globalMW,
 		mw:       opts.mw,
 		logger:   opts.logger,
@@ -100,6 +108,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (a *App) Group() *App {
 	return &App{
 		mux:      a.mux,
+		routes:   a.routes,
 		globalMW: a.globalMW,
 		mw:       slices.Clone(a.mw),
 		group:    a.group,
@@ -193,9 +202,7 @@ func (a *App) Handle(method, group, path string, handler Handler, mw ...Middlewa
 		}
 	}
 
-	pattern := fmt.Sprintf("%s %s%s", method, a.host, routePath(group, path))
-
-	a.mux.HandleFunc(pattern, h)
+	a.register(method, group, path, h)
 }
 
 func (a *App) HandleRaw(method, group, path string, handler http.Handler, mw ...Middleware) {
@@ -211,9 +218,27 @@ func (a *App) HandleNoMiddleware(method, group, path string, handler Handler) {
 		}
 	}
 
+	a.register(method, group, path, h)
+}
+
+// Routes returns the pattern of each route registered on the App and on every
+// App that shares its ServeMux, in registration order. A pattern has the form
+// that http.Request.Pattern carries, such as "GET api.example.com/v1/users".
+func (a *App) Routes() []string {
+	a.routes.mu.Lock()
+	defer a.routes.mu.Unlock()
+
+	return slices.Clone(a.routes.patterns)
+}
+
+func (a *App) register(method, group, path string, h http.HandlerFunc) {
 	pattern := fmt.Sprintf("%s %s%s", method, a.host, routePath(group, path))
 
+	a.routes.mu.Lock()
+	defer a.routes.mu.Unlock()
+
 	a.mux.HandleFunc(pattern, h)
+	a.routes.patterns = append(a.routes.patterns, pattern)
 }
 
 // routePath joins group and route into a ServeMux path. Either may omit
